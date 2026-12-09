@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Padel – povijest mečeva</title>
+<style>
+  :root { --bg: #0f141d; --panel: #1a2230; --line: #2a3446; --text: #eef2f7; --muted: #a3aec0; --accent: #d4f53c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, "Segoe UI", "Inter", "Helvetica Neue", Arial, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 0 0 16px; }
+  a { color: var(--accent); }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .item {
+    display: grid; grid-template-columns: 110px 1fr auto; gap: 14px; align-items: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+    cursor: pointer; color: inherit; text-decoration: none;
+  }
+  .item:hover { border-color: var(--accent); }
+  .date { color: var(--muted); font-size: 14px; line-height: 1.3; }
+  .teams { font-weight: 600; }
+  .teams .w { color: var(--accent); }
+  .score { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+  .dur { color: var(--muted); font-size: 13px; text-align: right; }
+  .empty { color: var(--muted); padding: 30px 0; }
+  .upd { color: var(--muted); font-size: 13px; margin: -8px 0 14px; }
+  .back { display: inline-block; margin-bottom: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .tile .lbl { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+  .tile .val { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
+  .tile .val small { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 6px; }
+  .legend { display: flex; gap: 18px; font-size: 14px; margin-bottom: 8px; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  #plot { position: relative; }
+  #plot svg { display: block; }
+  .tile .pair { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; margin-top: 4px; }
+  .tile .pair span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .pair b { font-variant-numeric: tabular-nums; }
+  .tip {
+    position: absolute; pointer-events: none; background: #0b0f16; border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; font-size: 13px; white-space: nowrap; display: none; z-index: 2;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .photo { width: 100%; border-radius: 12px; display: block; margin-bottom: 12px; }
+  .share { width: 100%; font: inherit; font-weight: 800; font-size: 17px; padding: 13px; margin-bottom: 14px; border: 0; border-radius: 12px; background: var(--accent); color: #101622; cursor: pointer; }
+  .share:disabled { opacity: .6; }
+  .del { background: transparent; border: 1px solid #ff6b6b; color: #ff6b6b; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  @media (max-width: 560px) { .item { grid-template-columns: 1fr auto; } .item .date { grid-column: 1 / -1; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+// Statistika i graf tijeka meča – koristi TV završni ekran i stranica Povijest.
+// Namjerno ES5 da radi i u starijim TV preglednicima.
+(function (root) {
+  var BALL = '#e6f24a';   // padel loptica
+  var BREAK = '#ff4d4d';  // gem osvojen na protivnikovom servisu
+
+  function totalGames(e, t) {
+    var n = e.games[t];
+    for (var i = 0; i < e.sets.length; i++) n += e.sets[i][t];
+    return n;
+  }
+
+  // m: { teams, sets, log, mode } -> statistika
+  function compute(m) {
+    var log = m.log || [];
+    if (!log.length) return null;
+    var start = log[0].t, end = log[log.length - 1].t;
+    var prev = [0, 0];
+    var sets = [[]];          // po setovima: lista gemova { w, gs, brk, tb, t }
+    var setEnds = [];
+    var prevSets = 0;
+    var points = [0, 0];
+    var serveKnown = true;
+
+    for (var i = 0; i < log.length; i++) {
+      var e = log[i];
+      if (!e.ss) serveKnown = false;
+      if (e.a === 'pt') points[e.w]++;
+      if (e.a === '-pt') points[e.w]--;
+      for (var t = 0; t < 2; t++) {
+        var g = totalGames(e, t);
+        if (g > prev[t]) {
+          var idx = e.sets.length > prevSets ? e.sets.length - 1 : e.sets.length;
+          while (sets.length <= idx) sets.push([]);
+          var gs = e.gs === undefined ? null : e.gs;
+          if (gs === null) serveKnown = false;
+          sets[idx].push({ w: t, gs: gs, tb: gs === -1, brk: gs !== null && gs !== -1 && gs !== t, t: e.t });
+        } else if (g < prev[t]) {
+          for (var k = sets.length - 1; k >= 0; k--) {
+            if (sets[k].length) { sets[k].pop(); break; }
+          }
+        }
+        prev[t] = g;
+      }
+      if (e.sets.length > prevSets) setEnds.push({ t: e.t, score: e.sets[e.sets.length - 1] });
+      else if (e.sets.length < prevSets) setEnds.pop();
+      prevSets = e.sets.length;
+    }
+    while (sets.length && !sets[sets.length - 1].length) sets.pop();
+
+    // trajanje setova
+    var setDur = [], last = start;
+    for (var s = 0; s < sets.length; s++) {
+      var endT = setEnds[s] ? setEnds[s].t : end;
+      setDur.push(endT - last);
+      last = endT;
+    }
+
+    // najduži niz osvojenih gemova
+    var seq = [];
+    for (var a = 0; a < sets.length; a++) for (var b = 0; b < sets[a].length; b++) seq.push(sets[a][b].w);
+    var best = { team: null, len: 0 }, cur = 0;
+    for (var j = 0; j < seq.length; j++) {
+      cur = j > 0 && seq[j] === seq[j - 1] ? cur + 1 : 1;
+      if (cur > best.len) best = { team: seq[j], len: cur };
+    }
+
+    // servis i brejkovi (samo ako je prikaz servisa bio uključen cijeli meč)
+    var serve = null;
+    if (!serveKnown) {
+      // bez pouzdanih podataka o servisu ne označavamo brejkove
+      for (var u = 0; u < sets.length; u++) for (var v = 0; v < sets[u].length; v++) sets[u][v].brk = false;
+    }
+    if (serveKnown) {
+      serve = { held: [0, 0], served: [0, 0], breaks: [0, 0], ret: [0, 0] };
+      for (var x = 0; x < sets.length; x++) {
+        for (var y = 0; y < sets[x].length; y++) {
+          var gm = sets[x][y];
+          if (gm.tb || gm.gs === null) continue;
+          serve.served[gm.gs]++;
+          serve.ret[1 - gm.gs]++;
+          if (gm.w === gm.gs) serve.held[gm.gs]++;
+          else serve.breaks[gm.w]++;
+        }
+      }
+    }
+
+    return {
+      start: start, end: end, duration: end - start,
+      games: prev, points: m.mode === 'games' ? null : points,
+      longestRun: best, sets: sets, setDurations: setDur, serve: serve,
+    };
+  }
+
+  function fmtDur(ms) {
+    var min = Math.round(ms / 60000);
+    if (min < 60) return min + ' min';
+    var h = Math.floor(min / 60), r = min % 60;
+    return h + ' h ' + (r < 10 ? '0' : '') + r + ' min';
+  }
+
+  function esc(str) {
+    return String(str).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function shortName(n, max) {
+    n = String(n || '');
+    return n.length > max ? n.slice(0, max - 1) + '…' : n;
+  }
+
+  // Graf: po setovima, loptica u redu ekipe koja je osvojila gem.
+  // Crvena loptica + "break" = gem osvojen na protivnikovom servisu.
+  // opts: { width, height, font, text, muted, line, surface, nameChars }
+  function chartSvg(m, st, o) {
+    var W = o.width, H = o.height, f = o.font;
+    var nameW = f * (o.nameW || 7.5), totW = f * 3.2;
+    var top = f * 2, bottom = f * 2.2;
+    var x0 = nameW, x1 = W - totW;
+    var ph = H - top - bottom, rowH = ph / 2;
+    var nSlots = 0;
+    for (var i = 0; i < st.sets.length; i++) nSlots += Math.max(st.sets[i].length, 1) + 1.2;
+    nSlots = Math.max(nSlots, o.minSlots || 0); // isti razmak loptica u svim malim grafovima
+    var slot = (x1 - x0) / Math.max(nSlots, 1);
+    var r = Math.min(rowH * 0.24, slot * 0.42, f * 1.3);
+    var rowY = [top + rowH * 0.47, top + rowH * 1.47];
+
+    var out = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Tijek meča po setovima: tko je osvojio koji gem">';
+    out += '<g font-family="' + (o.fontFamily || 'inherit') + '">';
+
+    // imena ekipa lijevo i ukupni gemovi desno
+    for (var t = 0; t < 2; t++) {
+      out += '<text x="0" y="' + (rowY[t] + f * 0.35) + '" font-size="' + f + '" font-weight="800" fill="' + o.text + '">' + esc(shortName(m.teams[t], o.nameChars || 12)) + '</text>';
+      out += '<text x="' + (W - totW / 2) + '" y="' + (rowY[t] + f * 0.55) + '" font-size="' + (f * 1.6) + '" font-weight="900" fill="' + o.text + '" text-anchor="middle">' + st.games[t] + '</text>';
+    }
+    out += '<text x="' + (W - totW / 2) + '" y="' + (top - f * 0.6) + '" font-size="' + (f * 0.7) + '" fill="' + o.muted + '" text-anchor="middle">gemovi</text>';
+
+    // vodoravna crta između ekipa
+    out += '<line x1="0" x2="' + W + '" y1="' + (top + rowH) + '" y2="' + (top + rowH) + '" stroke="' + o.line + '" stroke-width="' + Math.max(1, f * 0.08) + '"/>';
+
+    var x = x0;
+    out += '<line x1="' + x + '" x2="' + x + '" y1="' + (top - f * 0.2) + '" y2="' + (top + ph) + '" stroke="' + o.line + '" stroke-width="' + Math.max(1, f * 0.08) + '"/>';
+    for (var s = 0; s < st.sets.length; s++) {
+      var games = st.sets[s];
+      var w = (Math.max(games.length, 1) + 1.2) * slot;
+      var cx0 = x + slot * 0.6 + slot / 2;
+      // naslov seta i trajanje
+      out += '<text x="' + (x + w / 2) + '" y="' + (top - f * 0.6) + '" font-size="' + (f * 0.85) + '" font-weight="700" fill="' + o.muted + '" text-anchor="middle">' + (s + 1 + (o.setOffset || 0)) + '. set' + (m.sets[s] ? ' · ' + m.sets[s][0] + ':' + m.sets[s][1] : '') + '</text>';
+      out += '<text x="' + (x + w / 2) + '" y="' + (top + ph + f * 1.5) + '" font-size="' + f + '" font-weight="800" fill="' + o.text + '" text-anchor="middle">' + fmtDur(st.setDurations[s]) + '</text>';
+      for (var g = 0; g < games.length; g++) {
+        var gm = games[g];
+        var cx = cx0 + g * slot, cy = rowY[gm.w];
+        var col = gm.brk ? BREAK : BALL;
+        if (gm.brk) out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (r * 1.55) + '" fill="' + BREAK + '" opacity=".28"/>';
+        out += '<g class="ball" data-set="' + (s + (o.setOffset || 0)) + '" data-game="' + g + '">';
+        out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + col + '"/>';
+        // šav loptice
+        out += '<path d="M' + (cx - r * 0.86) + ',' + (cy - r * 0.5) + ' Q' + cx + ',' + (cy + r * 0.25) + ' ' + (cx + r * 0.86) + ',' + (cy - r * 0.5) + '" fill="none" stroke="#ffffff" stroke-opacity=".85" stroke-width="' + Math.max(1, r * 0.13) + '" stroke-linecap="round"/>';
+        out += '<circle cx="' + cx + '" cy="' + cy + '" r="' + Math.max(r * 1.6, 10) + '" fill="transparent"/>';
+        out += '</g>';
+        if (gm.tb) {
+          out += '<text x="' + cx + '" y="' + (cy + r + f * 0.72) + '" font-size="' + (f * 0.6) + '" fill="' + o.muted + '" text-anchor="middle">TB</text>';
+        }
+      }
+      x += w;
+      out += '<line x1="' + x + '" x2="' + x + '" y1="' + (top - f * 0.2) + '" y2="' + (top + ph) + '" stroke="' + o.line + '" stroke-width="' + Math.max(1, f * 0.08) + '"/>';
+    }
+    out += '</g></svg>';
+    return out;
+  }
+
+  // ---------- Slika za dijeljenje (samo u pregledniku) ----------
+  // m: meč (teams, sets, winner, start), st: statistika, photoSrc: URL ili data URL fotke (može biti null)
+  // Vraća Promise<Blob> (PNG 1080x1350, format za Instagram/WhatsApp)
+  function shareCard(m, st, photoSrc) {
+    var W = 1080, H = 1350, FONT = '-apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    var c = cv.getContext('2d');
+    var photoH = photoSrc ? 760 : 260;
+
+    function loadImg(src) {
+      return new Promise(function (res) {
+        if (!src) return res(null);
+        var im = new Image();
+        im.onload = function () { res(im); };
+        im.onerror = function () { res(null); };
+        im.src = src;
+      });
+    }
+    function d2(n) { return (n < 10 ? '0' : '') + n; }
+    function fitText(txt, maxW, size, weight) {
+      do { c.font = weight + ' ' + size + 'px ' + FONT; size -= 2; } while (c.measureText(txt).width > maxW && size > 20);
+    }
+
+    var svg = chartSvg(m, st, {
+      width: 1000, height: 300, font: 26, nameW: 6.2, nameChars: 11, fontFamily: FONT.replace(/"/g, "'"),
+      text: '#ffffff', muted: '#c9d1dd', line: '#38445a', surface: '#0f141d'
+    });
+    var svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+
+    return Promise.all([loadImg(photoSrc), loadImg(svgUrl)]).then(function (imgs) {
+      var photo = imgs[0], chart = imgs[1];
+      c.fillStyle = '#0f141d'; c.fillRect(0, 0, W, H);
+      if (photo) {
+        // fotka "cover" u gornjem dijelu
+        var sc = Math.max(W / photo.width, photoH / photo.height);
+        var pw = photo.width * sc, ph = photo.height * sc;
+        c.drawImage(photo, (W - pw) / 2, (photoH - ph) / 2, pw, ph);
+        var gr = c.createLinearGradient(0, photoH - 260, 0, photoH);
+        gr.addColorStop(0, 'rgba(15,20,29,0)'); gr.addColorStop(1, 'rgba(15,20,29,1)');
+        c.fillStyle = gr; c.fillRect(0, photoH - 260, W, 260);
+      }
+      // datum i trajanje
+      var d = new Date(m.start);
+      c.fillStyle = '#d4f53c'; c.font = '700 30px ' + FONT; c.textBaseline = 'alphabetic';
+      c.fillText('PADEL · ' + d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear() + '. ' + d2(d.getHours()) + ':' + d2(d.getMinutes()), 40, photoH - 150);
+      c.fillStyle = '#ffffff'; c.font = '600 28px ' + FONT;
+      c.fillText('Trajanje ' + fmtDur(st.duration), 40, photoH - 108);
+
+      // ekipe i setovi
+      var y0 = photoH - 50, rowH = 96, setW = 92;
+      var setsX = W - 40 - m.sets.length * setW;
+      for (var t = 0; t < 2; t++) {
+        var y = y0 + t * rowH;
+        var win = m.winner === t;
+        fitText(String(m.teams[t] || '').toUpperCase(), setsX - 60, 58, '800');
+        c.fillStyle = win ? '#d4f53c' : '#ffffff';
+        c.fillText(String(m.teams[t] || '').toUpperCase(), 40, y + 62);
+        c.font = '800 64px ' + FONT; c.textAlign = 'center';
+        for (var i = 0; i < m.sets.length; i++) {
+          var mine = m.sets[i][t], theirs = m.sets[i][1 - t];
+          c.fillStyle = mine > theirs ? '#ffffff' : '#7d8799';
+          c.fillText(String(mine), setsX + i * setW + setW / 2, y + 64);
+        }
+        c.textAlign = 'left';
+      }
+      c.fillStyle = '#2a3446'; c.fillRect(40, y0 + rowH - 6, W - 80, 3);
+
+      // tijek meča
+      var cy = y0 + 2 * rowH + 20;
+      c.fillStyle = '#c9d1dd'; c.font = '700 24px ' + FONT;
+      c.fillText('TIJEK MEČA' + (st.serve ? ' · crveno = break' : ''), 40, cy + 10);
+      if (chart) c.drawImage(chart, 40, cy + 24, 1000, 300);
+      return new Promise(function (res) { cv.toBlob(res, 'image/png'); });
+    });
+  }
+
+  // Podijeli (mobitel) ili preuzmi (računalo)
+  function shareOrDownload(blob, name) {
+    var file = null;
+    try { file = new File([blob], name, { type: 'image/png' }); } catch (e) {}
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      return navigator.share({ files: [file], title: 'Padel rezultat' })['catch'](function () {});
+    }
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    return Promise.resolve();
+  }
+
+  var api = { BALL: BALL, BREAK: BREAK, compute: compute, chartSvg: chartSvg, fmtDur: fmtDur, esc: esc, shortName: shortName,
+    shareCard: shareCard, shareOrDownload: shareOrDownload };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.MatchStats = api;
+})(this);
+
+</script>
+<script>
+  var app = document.getElementById('app');
+  var esc = MatchStats.esc;
+
+  function fmtDate(ms) {
+    var d = new Date(ms);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear() + '. ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function setsText(sets) { return sets.map(function (x) { return x[0] + ':' + x[1]; }).join('  '); }
+
+  // ---- podaci iz GitHub Gista (ID dolazi iz linka: ?g=...) ----
+  var GIST = new URLSearchParams(location.search).get('g');
+  var FILE = 'padel-povijest.json';
+  var API = new URLSearchParams(location.search).get('api') || 'https://api.github.com';
+  var data = null, loading = null;
+  function load(force) {
+    if (data && !force) return Promise.resolve(data);
+    if (loading) return loading;
+    loading = fetch(API + '/gists/' + encodeURIComponent(GIST), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (g) {
+        var f = g.files[FILE];
+        if (!f) throw new Error('nema datoteke');
+        return loadStatsCode(g.files['matchstats.js']).then(function () {
+          return f.truncated ? fetch(f.raw_url).then(function (r) { return r.text(); }) : f.content;
+        });
+      })
+      .then(function (txt) { data = JSON.parse(txt); loading = null; return data; })
+      ['catch'](function (e) { loading = null; throw e; });
+    return loading;
+  }
+  // Najnoviji kod grafa dolazi s Maca (preko Gista); ako ga nema, koristi se ugrađeni
+  var statsLoaded = false;
+  function loadStatsCode(f) {
+    if (statsLoaded || !f) return Promise.resolve();
+    var get = f.truncated ? fetch(f.raw_url).then(function (r) { return r.text(); }) : Promise.resolve(f.content);
+    return get.then(function (code) {
+      return new Promise(function (res) {
+        var sc = document.createElement('script');
+        sc.src = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        sc.onload = function () { statsLoaded = true; res(); };
+        sc.onerror = function () { res(); };
+        document.head.appendChild(sc);
+      });
+    })['catch'](function () {});
+  }
+  function fail() {
+    app.innerHTML = '<h1>Povijest mečeva</h1><div class="empty">' +
+      (GIST ? 'Povijest se trenutno ne može učitati. Pokušaj ponovno za minutu.' : 'Link nije potpun – nedostaje dio ?g=… na kraju.') + '</div>';
+  }
+
+  function showList() {
+    load().then(function (d) {
+      var list = d.matches;
+      var html = '<h1>Povijest mečeva</h1><div class="upd">Ažurirano: ' + fmtDate(d.updated) + '</div>';
+      if (!list.length) html += '<div class="empty">Još nema spremljenih mečeva. Meč se sprema kad završi (ima pobjednika) i traje barem 5 minuta.</div>';
+      html += '<div class="list">' + list.map(function (m) {
+        var t0 = m.winner === 0 ? ' class="w"' : '', t1 = m.winner === 1 ? ' class="w"' : '';
+        return '<a class="item" href="#' + m.id + '">' +
+          '<div class="date">' + fmtDate(m.start) + '</div>' +
+          '<div class="teams"><span' + t0 + '>' + esc(m.teams[0]) + '</span> – <span' + t1 + '>' + esc(m.teams[1]) + '</span></div>' +
+          '<div><div class="score">' + setsText(m.sets) + '</div><div class="dur">' + MatchStats.fmtDur(m.end - m.start) + '</div></div>' +
+          '</a>';
+      }).join('') + '</div>';
+      app.innerHTML = html;
+    })['catch'](fail);
+  }
+
+  var photoCache = {};
+  function photoSrc(m) {
+    if (!m.photoUrl) return Promise.resolve(null);
+    if (photoCache[m.id]) return Promise.resolve(photoCache[m.id]);
+    return fetch(m.photoUrl).then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (b64) { return b64 ? (photoCache[m.id] = 'data:image/jpeg;base64,' + b64.trim()) : null; })
+      ['catch'](function () { return null; });
+  }
+
+  function showMatch(id) {
+    load().then(function (d) {
+      var m = null;
+      for (var q = 0; q < d.matches.length; q++) if (d.matches[q].id === id) m = d.matches[q];
+      if (!m) { location.hash = ''; return; }
+      var st = m.st;
+      var html = '<a class="back" href="#">← Svi mečevi</a>';
+      html += '<h2>' + esc(m.teams[0]) + ' – ' + esc(m.teams[1]) + '</h2>';
+      html += '<div class="sub">' + fmtDate(m.start) + ' · pobjednik: <b>' + esc(m.teams[m.winner]) + '</b> · ' + setsText(m.sets) + '</div>';
+
+      html += '<div id="photoBox"></div>';
+      html += '<button class="share" id="shareBtn">📷 Slika za dijeljenje</button>';
+      html += '<div class="tiles">';
+      html += '<div class="tile"><div class="lbl">Trajanje</div><div class="val">' + MatchStats.fmtDur(st.duration) + '</div></div>';
+      html += '<div class="tile"><div class="lbl">Osvojeni gemovi</div><div class="val">' + st.games[0] + ' : ' + st.games[1] + '</div></div>';
+      if (st.points) html += '<div class="tile"><div class="lbl">Osvojeni poeni</div><div class="val">' + st.points[0] + ' : ' + st.points[1] + '</div></div>';
+      if (st.longestRun.team !== null) html += '<div class="tile"><div class="lbl">Najduži niz gemova</div><div class="val">' + st.longestRun.len + '<small>' + esc(m.teams[st.longestRun.team]) + '</small></div></div>';
+      if (st.serve) {
+        var sv = st.serve;
+        html += '<div class="tile"><div class="lbl">Gemovi na svom servisu</div>' +
+          '<div class="pair"><span>' + esc(m.teams[0]) + '</span><b>' + sv.held[0] + '/' + sv.served[0] + '</b></div>' +
+          '<div class="pair"><span>' + esc(m.teams[1]) + '</span><b>' + sv.held[1] + '/' + sv.served[1] + '</b></div></div>';
+        html += '<div class="tile"><div class="lbl">Brejkovi</div>' +
+          '<div class="pair"><span>' + esc(m.teams[0]) + '</span><b>' + sv.breaks[0] + '/' + sv.ret[0] + '</b></div>' +
+          '<div class="pair"><span>' + esc(m.teams[1]) + '</span><b>' + sv.breaks[1] + '/' + sv.ret[1] + '</b></div></div>';
+      }
+      html += '</div>';
+
+      html += '<div class="card"><div class="legend">' +
+        '<span><i class="sw" style="background:' + MatchStats.BALL + ';border-radius:50%"></i>osvojen gem</span>' +
+        (st.serve ? '<span><i class="sw" style="background:' + MatchStats.BREAK + ';border-radius:50%"></i>break (osvojen na protivnikovom servisu)</span>' : '') +
+        '<span style="color:var(--muted)">TB = tie-break</span></div>' +
+        '<div id="plotwrap"><div id="plot"><div class="tip" id="tip"></div></div></div></div>';
+
+      // tablica po setovima
+      html += '<div class="card"><table><thead><tr><th>Set</th><th>' + esc(m.teams[0]) + '</th><th>' + esc(m.teams[1]) + '</th><th>Trajanje</th></tr></thead><tbody>';
+      for (var i = 0; i < m.sets.length; i++) {
+        html += '<tr><td>' + (i + 1) + '.</td><td>' + m.sets[i][0] + '</td><td>' + m.sets[i][1] + '</td><td>' +
+          (st.setDurations[i] !== undefined ? MatchStats.fmtDur(st.setDurations[i]) : '') + '</td></tr>';
+      }
+      html += '</tbody></table></div>';
+      app.innerHTML = html;
+
+      drawChart(m, st);
+      var src = null;
+      photoSrc(m).then(function (u) {
+        src = u;
+        if (u) document.getElementById('photoBox').innerHTML = '<img class="photo" alt="Fotografija nakon meča" src="' + u + '">';
+      });
+      document.getElementById('shareBtn').onclick = function () {
+        var btn = this; btn.disabled = true; btn.textContent = 'Pripremam sliku…';
+        photoSrc(m).then(function (u) { return MatchStats.shareCard(m, st, u); }).then(function (blob) {
+          var d = new Date(m.start);
+          return MatchStats.shareOrDownload(blob, 'padel-' + d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() + '.png');
+        }).then(function () { btn.disabled = false; btn.textContent = '📷 Slika za dijeljenje'; });
+      };
+      window.onresize = function () { drawChart(m, st); };
+    })['catch'](fail);
+  }
+
+  function drawChart(m, st) {
+    var plot = document.getElementById('plot');
+    if (!plot) return;
+    var tip = document.getElementById('tip');
+    var W = document.getElementById('plotwrap').clientWidth;
+    var mobile = W < 560;
+    var olds = plot.querySelectorAll('svg');
+    for (var k = 0; k < olds.length; k++) olds[k].parentNode.removeChild(olds[k]);
+    var opts = {
+      width: W, font: mobile ? 12 : 14, nameW: mobile ? 6.5 : 9, nameChars: mobile ? 11 : 16,
+      text: '#eef2f7', muted: '#a3aec0', line: '#2a3446', surface: '#1a2230'
+    };
+    var html = '';
+    if (!mobile) {
+      opts.height = 220;
+      html = MatchStats.chartSvg(m, st, opts);
+    } else {
+      // na mobitelu: svaki set je zaseban mali graf, jedan ispod drugog
+      var maxG = 0;
+      for (var q2 = 0; q2 < st.sets.length; q2++) maxG = Math.max(maxG, st.sets[q2].length);
+      for (var i = 0; i < st.sets.length; i++) {
+        var g = [0, 0];
+        for (var j = 0; j < st.sets[i].length; j++) g[st.sets[i][j].w]++;
+        var sub = { sets: [st.sets[i]], setDurations: [st.setDurations[i]], games: g };
+        var o2 = {}; for (var key in opts) o2[key] = opts[key];
+        o2.height = 150; o2.setOffset = i; o2.minSlots = maxG + 1.2;
+        html += MatchStats.chartSvg({ teams: m.teams, sets: [m.sets[i]] }, sub, o2);
+      }
+    }
+    plot.insertAdjacentHTML('beforeend', html);
+    var svg = plot;
+    // tooltip na loptici
+    var balls = svg.querySelectorAll('.ball');
+    for (var i = 0; i < balls.length; i++) {
+      balls[i].style.cursor = 'pointer';
+      balls[i].addEventListener('mouseenter', showTip);
+      balls[i].addEventListener('click', showTip);
+      balls[i].addEventListener('mouseleave', function () { tip.style.display = 'none'; });
+    }
+    function showTip(e) {
+      var g = e.currentTarget, si = +g.getAttribute('data-set'), gi = +g.getAttribute('data-game');
+      var gm = st.sets[si][gi];
+      // rezultat u gemovima nakon ovog gema
+      var a = 0, b = 0;
+      for (var k = 0; k <= gi; k++) { if (st.sets[si][k].w === 0) a++; else b++; }
+      var min = Math.round((gm.t - st.start) / 60000);
+      var srv = gm.tb ? 'tie-break' : (!st.serve || gm.gs === null ? '' : 'servis: ' + esc(m.teams[gm.gs]));
+      tip.innerHTML = '<b>' + (si + 1) + '. set, ' + (gi + 1) + '. gem</b> · ' + a + ':' + b + '<br>' +
+        'osvojila: ' + esc(m.teams[gm.w]) + (srv ? '<br>' + srv : '') +
+        (gm.brk ? '<br><span style="color:' + MatchStats.BREAK + '">BREAK</span>' : '') + '<br>' + min + '. minuta';
+      tip.style.display = 'block';
+      var r = plot.getBoundingClientRect(), br = g.getBoundingClientRect();
+      var left = br.left - r.left + br.width + 6; if (left + tip.offsetWidth > W) left = br.left - r.left - tip.offsetWidth - 6;
+      tip.style.left = left + 'px'; tip.style.top = Math.max(0, br.top - r.top - 10) + 'px';
+    }
+  }
+
+  function route() {
+    var id = location.hash.replace('#', '');
+    window.onresize = null;
+    if (id) showMatch(id); else showList();
+  }
+  window.addEventListener('hashchange', route);
+  route();
+  // osvježi popis svake minute
+  setInterval(function () { load(true).then(function () { if (!location.hash) showList(); })['catch'](function () {}); }, 60000);
+</script>
+</body>
+</html>
