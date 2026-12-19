@@ -45,6 +45,8 @@
   // Mora biti isto kao "ntfyTopic" u config.json na Macu
   var TOPIC = 'padel-h5zaog1ot6enw5';
   var SERVER = 'https://ntfy.sh';
+  // lokalna adresa Maca (dolazi iz QR koda na TV-u, npr. ?lan=192.168.1.127:3000)
+  var LAN = (new URLSearchParams(location.search).get('lan') || '').replace(/[^0-9a-zA-Z.:\-]/g, '');
 
   var f = document.getElementById('f'), btn = document.getElementById('btn'), msg = document.getElementById('msg');
   f.addEventListener('submit', function (e) {
@@ -53,21 +55,31 @@
     var b = document.getElementById('b').value.trim();
     if (!a || !b) { msg.className = 'msg err'; msg.textContent = 'Upiši obje ekipe.'; return; }
     btn.disabled = true; msg.className = 'msg'; msg.textContent = 'Šaljem…';
-    fetch(SERVER + '/' + TOPIC, { method: 'POST', body: JSON.stringify({ a: a, b: b }) })
+    var body = JSON.stringify({ a: a, b: b });
+    function ok(text) { msg.className = 'msg ok'; msg.textContent = text || '✓ Poslano! Pogledaj ekran.'; f.reset(); }
+    function viaLan() {
+      msg.className = 'msg'; msg.textContent = 'Šaljem preko lokalne mreže…';
+      location.href = 'http://' + LAN + '/upis?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b);
+    }
+    function fail(e) {
+      if (LAN && (!e.status || e.status === 429)) return viaLan();
+      msg.className = 'msg err';
+      if (e.status === 429) msg.textContent = 'Previše pokušaja s ove mreže. Pričekaj par minuta i pokušaj ponovno. (greška 429)';
+      else if (e.status) msg.textContent = 'Servis za slanje je javio grešku (' + e.status + '). Pokušaj ponovno za minutu.';
+      else msg.textContent = 'Mobitel ne može doći do servisa za slanje (ntfy.sh). Provjeri internet; ako imaš blokator reklama ili "Private DNS", isključi ga za trenutak.';
+    }
+    // 1) normalno slanje
+    fetch(SERVER + '/' + TOPIC, { method: 'POST', body: body })
       .then(function (r) {
         if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
-        msg.className = 'msg ok'; msg.textContent = '✓ Poslano! Pogledaj ekran.';
-        f.reset();
+        ok();
       })
-      .catch(function (e) {
-        msg.className = 'msg err';
-        if (e.status === 429) {
-          msg.textContent = 'Previše pokušaja s ove mreže. Isključi Wi-Fi i pošalji preko mobilnih podataka, ili pričekaj par minuta. (greška 429)';
-        } else if (e.status) {
-          msg.textContent = 'Servis za slanje je javio grešku (' + e.status + '). Pokušaj ponovno za minutu.';
-        } else {
-          msg.textContent = 'Nema veze sa servisom za slanje. Ako si na Wi-Fiju, isključi ga i pošalji preko mobilnih podataka. Ako koristiš Brave, isključi štit (lav ikona) za ovu stranicu.';
-        }
+      ['catch'](function (e) {
+        if (e.status) return fail(e);
+        // 2) drugi način: ne čeka odgovor servisa (zaobilazi probleme preglednika s odgovorom)
+        return fetch(SERVER + '/' + TOPIC, { method: 'POST', body: body, mode: 'no-cors' })
+          .then(function () { ok('✓ Poslano (drugim putem). Pogledaj ekran – ako se imena ne pojave za 10 s, pokušaj ponovno.'); })
+          ['catch'](function () { fail({}); });
       })
       .then(function () { setTimeout(function () { btn.disabled = false; }, 3000); });
   });
