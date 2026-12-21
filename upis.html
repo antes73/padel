@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>Upiši ekipe – Padel</title>
 <style>
   * { box-sizing: border-box; }
@@ -28,7 +29,7 @@
   .msg { margin-top: 18px; font-size: 17px; min-height: 24px; text-align: center; }
   .ok { color: #d4f53c; }
   .err { color: #ff6b6b; }
-  .msg a.again { display: inline-block; margin-top: 12px; color: #fff; font-size: 15px; }
+  .msg .again { display: inline-block; margin-top: 12px; color: #fff; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -44,8 +45,11 @@
 </form>
 <script>
   // Mora biti isto kao "ntfyTopic" u config.json na Macu
-  var TOPIC = 'padel-h5zaog1ot6enw5';
+  var TOPIC = 'padel-k7q2m9x4w8e1r5t3';
   var SERVER = 'https://ntfy.sh';
+  // Firebase Realtime Database (ako je upisan, koristi se umjesto ntfy.sh)
+  var FIREBASE_URL = '';                       // npr. 'https://padel-xxxx-default-rtdb.europe-west1.firebasedatabase.app'
+  var FIREBASE_PATH = 'upis_wesxhcu7yw4sf1y2'; // mora biti isto kao "firebasePath" u config.json
   // lokalna adresa Maca (dolazi iz QR koda na TV-u, npr. ?lan=192.168.1.127:3000)
   var LAN = (new URLSearchParams(location.search).get('lan') || '').replace(/[^0-9a-zA-Z.:\-]/g, '');
 
@@ -69,23 +73,38 @@
       else if (e.status) msg.textContent = 'Servis za slanje je javio grešku (' + e.status + '). Pokušaj ponovno za minutu.';
       else msg.textContent = 'Mobitel ne može doći do servisa za slanje (ntfy.sh). Provjeri internet; ako imaš blokator reklama ili "Private DNS", isključi ga za trenutak.';
     }
+    if (FIREBASE_URL) {
+      fetch(FIREBASE_URL.replace(/\/+$/, '') + '/' + FIREBASE_PATH + '.json', {
+        method: 'PUT', body: JSON.stringify({ a: a, b: b, t: { '.sv': 'timestamp' } })
+      }).then(function (r) {
+        if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+        ok();
+      })['catch'](fail)
+        .then(function () { setTimeout(function () { btn.disabled = false; }, 3000); });
+      return;
+    }
     // ntfy.sh prihvaća imena kad se pošalju kao otvaranje linka (kao kad link otvoriš u pregledniku),
     // a odbija "skrivene" zahtjeve sa stranica. Zato link otvaramo nevidljivo u pozadini (iframe).
     var url = SERVER + '/' + TOPIC + '/publish?message=' + encodeURIComponent(body);
     // 1) provjera ima li veze s ntfy.sh (ako nema -> lokalna mreža)
-    fetch(SERVER + '/v1/health', { mode: 'no-cors', cache: 'no-store', credentials: 'omit' })
+    fetch(SERVER + '/v1/health', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
       .then(function () {
         // 2) slanje otvaranjem linka u pozadini
         var fr = document.createElement('iframe');
         fr.setAttribute('aria-hidden', 'true');
         fr.style.cssText = 'position:absolute;width:1px;height:1px;border:0;left:-10px;top:-10px;opacity:0';
+        fr.referrerPolicy = 'no-referrer';
         fr.src = url;
         document.body.appendChild(fr);
         setTimeout(function () { if (fr.parentNode) fr.parentNode.removeChild(fr); }, 15000);
         setTimeout(function () {
           ok();
-          // 3) rezerva: otvaranje istog linka "naprijed" (uvijek radi)
-          msg.innerHTML = '✓ Poslano! Pogledaj ekran.<br><a class="again" href="' + url + '">Imena se nisu pojavila? Pritisni ovdje.</a>';
+          // 3) rezerva: isti link otvoren "naprijed", kao kad ga otvoriš iz chata (to radi i na mobilnim podacima)
+          var lanUrl = LAN ? 'http://' + LAN + '/upis?a=' + encodeURIComponent(a) + '&b=' + encodeURIComponent(b) : '';
+          msg.innerHTML = '✓ Poslano! Pogledaj ekran.<br>' +
+            '<a class="again" rel="noreferrer noopener" href="' + url + '">Imena se nisu pojavila? Pritisni ovdje</a>' +
+            '<br><small>(otvorit će se kratki tekst {"id":… – to znači da je poslano, vrati se natrag)</small>' +
+            (lanUrl ? '<br><a class="again" href="' + lanUrl + '">Na Wi-Fiju terena si? Pritisni ovdje</a>' : '');
         }, 1200);
       })
       ['catch'](function () { fail({}); }) // nema veze s ntfy.sh -> lokalna mreža (ako smo na Wi-Fiju terena) ili poruka
